@@ -79,6 +79,55 @@ class MimcapBuildTests(unittest.TestCase):
                     self.assertIn((int(layer), int(datatype)), drawn,
                                   "option %s should draw %s" % (option, glayer))
 
+    def test_top_plate_covers_fusetop(self):
+        """The top metal covers all of FuseTop, and the vias keep 0.4um.
+
+        The via array is shrunk so its vias keep 0.4um of plate around them
+        (MIMTM.4 / MIM.4), but via_array draws its top metal at that shrunk
+        size too. That left a ring of FuseTop with no top metal over it,
+        which the fab deck flags as a slot in the plate (MSLOT.9d, option B).
+        The open KLayout deck has no MSLOT.9d, so nothing else catches it.
+
+        Both properties are checked together: covering FuseTop by growing
+        the via array back would pass the first and break the second.
+        """
+        import gdstk
+        import tempfile
+        from glayout.primitives.mimcap import mimcap
+        pdk = self._pdk()
+        stacks = {"A": ("met3", "via2"), "B": ("met5", "via4")}
+        fusetop = tuple(int(v) for v in pdk.layers["fusetop"])
+        for option, (top_glayer, via_glayer) in stacks.items():
+            top = tuple(int(v) for v in pdk.get_glayer(top_glayer))
+            via = tuple(int(v) for v in pdk.get_glayer(via_glayer))
+            for size in ((5.0, 5.0), (5.05, 5.05), (28.0, 5.0), (30.0, 30.0)):
+                with self.subTest(option=option, size=size):
+                    comp = mimcap(pdk, size=size, option=option)
+                    with tempfile.TemporaryDirectory() as tmp:
+                        path = tmp + "/mimcap.gds"
+                        comp.write_gds(path)
+                        cell = gdstk.read_gds(path).top_level()[0]
+                        cell.flatten()
+                        polys = cell.polygons
+                    on = lambda key: [p for p in polys
+                                      if (p.layer, p.datatype) == key]
+                    hole = gdstk.boolean(on(fusetop), on(top), "not")
+                    self.assertAlmostEqual(
+                        sum(p.area() for p in hole), 0.0, places=6,
+                        msg="FuseTop left without %s" % top_glayer)
+                    (fx0, fy0), (fx1, fy1) = gdstk.Polygon(
+                        [pt for p in on(fusetop) for pt in p.points]
+                    ).bounding_box()
+                    # only the vias onto the plate; the extension has its own
+                    vias = [pt for p in on(via)
+                            for (cx, cy) in [p.points.mean(axis=0)]
+                            if fx0 < cx < fx1 and fy0 < cy < fy1
+                            for pt in p.points]
+                    self.assertTrue(vias)
+                    margin = min(min(x - fx0, fx1 - x, y - fy0, fy1 - y)
+                                 for x, y in vias)
+                    self.assertGreaterEqual(round(margin, 3), 0.4)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -175,6 +175,13 @@ def mimcap(
         pdk, capmetbottom, capmettop, size=array_size, minus1=False,
         lay_bottom=False
     )
+    # via_array draws its top metal only over array_size, so the shrink above
+    # pulls the top plate in from the FuseTop edge too. The fab deck reads the
+    # FuseTop area left without top metal as a slot in the plate (MSLOT.9d,
+    # option B). Cover the whole FuseTop with the top metal again; the vias
+    # stay where the enclosure rule wants them.
+    if array_size != size:
+        mim_cap << rectangle(size=size, layer=pdk.get_glayer(capmettop), centered=True)
     
     # 4. Add FuseTop layer - required for both options (defines the MIM area)
     if (pdk is gf180):
